@@ -1,101 +1,123 @@
---nampanels v0.1
+--xmlUI v1.0.0
 local key, f3 = keybinds:fromVanilla("figura.config.action_wheel_button"), keybinds:newKeybind("f3", "key.keyboard.f3")
-local api, elems, objects, cfg, actions = {}, {}, {}, {path = nil}, {}
-models:newPart("gui", "Gui"):visible(false):light(15)
+local gui = models:newPart("gui")
+	:light(15)
+	:setParentType("Gui")
+	:visible(false)
+	
+local api, actions, elementTypes, elements = {}, {}, {}, {}
 
 local function cloneTable(tbl)
-	local clone = {}
-	for k, v in pairs(tbl) do clone[k] = v end
-	return clone
+	local _tbl = {}
+	for k, v in pairs(tbl) do _tbl[k] = v end
+	return _tbl
 end
-
-local function getAscendants(part, tbl)
-	local tbl = tbl or {}
-	if part:getParent() then
-		tbl[part:getParent():getName()] = part:getParent()
-		getAscendants(part:getParent(), tbl)
+	
+local function getChildElements(part)
+	local tbl = {}
+	for _, v in pairs(part:getChildren()) do 
+		table.insert(tbl, elements[v:getName()]) 
 	end
+	table.sort(tbl, function(a, b) return a.idx < b.idx end)
 	return tbl
 end
-
-local function getDescendants(obj, tbl)
-	local tbl = tbl or {}
-	for k, v in pairs((obj.part or obj):getChildren()) do
-		local chld = objects[v:getName()] or v
-		if chld then
-			if type(chld) == "table" then table.insert(tbl, chld) end
-			if #v:getChildren() > 0 then getDescendants(chld, tbl) end
-		end
+	
+local function getActualPos(part, pos)
+	local parent, _pos = part:getParent(), pos or part:getPos()
+	if parent then
+		_pos = _pos:add(parent:getPos())
+		getActualPos(parent, _pos)
 	end
-	return tbl
+	return _pos
 end
 
-local function addObject(name, obj, parent)
-	local uuid = tostring(client:generateUUID())
-	local part = (parent or models.gui):newPart(uuid)
-	objects[uuid] = cloneTable(elems[obj.type].attr)
-	objects[uuid].dat = {
-		name = name, 
-		obj = obj, 
-		func = actions[obj.func],
-		type = obj.type
+local function createElement(name, attr, _part, priority, idx)
+	local uuid = client:intUUIDToString(client:generateUUID())
+	local part = (_part or gui):newPart(uuid)
+	local elem = elementTypes[name]
+	if elem then
+		elements[uuid] = {
+			part = part,
+			vars = cloneTable(elem.vars),
+			render = elem.render,
+			input = elem.input,
+			priority = priority,
+			idx = tonumber(idx)
+		}
+		elements[uuid].vars.attr = attr
+		elem.init(part, elements[uuid].vars, actions)
+		return part
+	end
+end
+
+function api.addElementType(name, vars, init, render, input)
+	elementTypes[name] = {
+		vars = vars,
+		init = init,
+		render = render,
+		input = input
 	}
-	objects[uuid].init(part, objects[uuid])
-	if elems[obj.type].nestable then
-		for k, v in pairs(obj) do 
-			if type(v) ~= "string" then addObject(k, v, objects[uuid].anchor or objects[uuid].part) end
-		end
+end
+
+function api.addAction(id, func) actions[id] = func end
+
+function api.renderXML(xml, parent, priority)
+	local _parent, _priority = parent or gui, priority or 1
+	for k, v in pairs(xml) do
+		local part = createElement(v.name, v.attr, _parent, _priority, k:match("[%d]+$"))
+		api.renderXML(v.chld, part, _priority + 1)
 	end
+	return elements
 end
 
-function api.config(path)
-	if cfg.path == path then return end
-	cfg, objects = {path = path, json = {parseJson(file:readString(path))}}, {}
-	for _, v in pairs(models.gui:getChildren()) do v:remove() end
-	for k, v in pairs(cfg.json) do addObject(k, v, nil) end
-end
-
-function api.addElementType(name, attr, nestable) elems[name] = {attr = attr, nestable = nestable} end
-
-function api.newAction(name, func) actions[name] = func end
-
-key.press = function()
-	if f3:isPressed() then return false end
-	models.gui:visible(true)
-	host:setUnlockCursor(true)
-	renderer:setRenderCrosshair(false)
-	return true
-end
-
-key.release = function()
-	models.gui:visible(false)
-	host:setUnlockCursor(false)
-	renderer:setRenderCrosshair(true)
-end
-
-local clickState, scroll = nil, 0
-function events.mouse_press(_, action)
-	if models.gui:getVisible() then clickState = action end
-end
+local toggled, scrollDelta, mouseAction = false, 0, 0
+key:onPress(function() 
+	if not f3:isPressed() then toggled = not toggled end
+	gui:visible(toggled)
+	host:setUnlockCursor(toggled)
+	renderer:setRenderCrosshair(toggled)
+	return not f3:isPressed()
+end)
 
 function events.mouse_scroll(delta)
-	if models.gui:getVisible() then 
-		scroll = delta 
-		return true
-	end
+	scrollDelta = toggled and delta
+	return toggled
 end
 
-function events.render()
-	if not models.gui:getVisible() then return end
-	local coords = client:getMousePos() / client:getGuiScale()
-	for _, v in pairs(objects) do
-		local pos = vec(0, 0, 0)
-		local descend = getDescendants(v)
-		for _, d in pairs(getAscendants(v.part)) do pos = pos - d:getPos() end
-		v.func(v, pos.xy - v.part:getPos().xy, descend, coords, clickState, scroll)
+function events.mouse_press(_, action)
+	mouseAction = toggled and action
+	return toggled
+end
+
+function events.render(delta)
+	if not toggled then return end
+	local mousePos = client:getMousePos() / client:getGuiScale()
+	local max, focused = 0
+	for k, e in pairs(elements) do
+		local parent = elements[e.part:getParent():getName()]
+		local isFocused = e.render(getActualPos(e.part).xy * -1,
+			mouseAction, 
+			mousePos, 
+			scrollDelta or 0,
+			e.part,
+			parent,
+			getChildElements(e.part),
+			e.vars,
+			delta
+		)
+		if e.priority > max and isFocused then max, focused = e.priority, e end
 	end
-	if clickState and clickState < 1 then clickState = nil end
-	scroll = 0
+	if focused and focused.input then
+		focused.input(getActualPos(focused.part).xy * -1,
+			mouseAction, 
+			mousePos, 
+			scrollDelta or 0,
+			focused.vars,
+			delta
+		)
+	end
+	if mouseAction and mouseAction < 1 then mouseAction = nil end
+	scrollDelta = 0
 end
 
 return api
