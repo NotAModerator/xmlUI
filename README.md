@@ -3,7 +3,7 @@ Completely customizable DOM-based UI for the Figura actionwheel.
 
 # Installation
 
-- 0: **THIS SCRIPT USES `xml.lua` AS A DEPENDENCY!!** Please install first before using this script.
+- 0: **THIS SCRIPT USES `xml.lua` AS A DEPENDENCY!!** Please install first before using this script. https://github.com/NotAModerator/figxml/blob/main/xml.lua
 - 1: Download `xmlUI.lua` from this repository, and add it to your main avatar's folder.
 - 2: In your main script, add `local xmlUI = require("xmlUI")`. (Recommended to include at the beginning of your script.)
 - 3: From here, you can program in your own element types and structuring with relative ease; further explained in documentation
